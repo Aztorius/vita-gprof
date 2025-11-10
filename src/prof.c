@@ -24,6 +24,8 @@
 
 #define GMONVERSION	0x00051879
 
+#define VITA_TEXT_SEGEMENT_START 0x81000000
+
 #include <psp2common/types.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
@@ -83,6 +85,9 @@ static struct gmonparam gp;
 
 /// have we allocated memory and registered already
 static int initialized = 0;
+
+/// The offset from the standard .text segment start address
+static int delta = 0;
 
 /// defined by linker
 extern int __executable_start;
@@ -151,6 +156,8 @@ static void initialize()
 
     sceClibPrintf("vitagprof: %d bytes allocated\n", sizeof(struct rawdata *) * gp.ndata);
 
+    delta = VITA_TEXT_SEGEMENT_START - (unsigned int)&__executable_start;
+
     int thid = 0;
     thid = sceKernelCreateThread("profilerThread", profiler_thread, 0x10000100, 0x10000, 0, 0, NULL);
     if (thid < 0) {
@@ -206,8 +213,8 @@ void gprof_stop(const char* filename, int should_dump)
     if (should_dump) {
         sceClibPrintf("vitagprof: dumping data to %s\n", filename);
         fp = fopen(filename, "wb");
-        hdr.lpc = gp.lowpc;
-        hdr.hpc = gp.highpc;
+        hdr.lpc = gp.lowpc + delta;
+        hdr.hpc = gp.highpc + delta;
         hdr.ncnt = sizeof(hdr) + (sizeof(unsigned int) * gp.ndata);
         hdr.version = GMONVERSION;
         hdr.profrate = SAMPLE_FREQ;
@@ -241,7 +248,11 @@ void gprof_stop(const char* filename, int should_dump)
         for (i = 0; i < gp.ndata; i++)
         {
             if (gp.datas_ptr[i] && gp.datas_ptr[i]->arc.selfpc) {
-                fwrite(&gp.datas_ptr[i]->arc, sizeof(struct rawarc), 1, fp);
+                struct rawarc rc;
+                memcpy(&rc, &gp.datas_ptr[i]->arc, sizeof(struct rawarc));
+                rc.frompc += delta;
+                rc.selfpc += delta;
+                fwrite(&rc, sizeof(struct rawarc), 1, fp);
             }
         }
 
